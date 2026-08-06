@@ -1,4 +1,4 @@
-import { db } from './db.js';
+import { db } from './db';
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8000';
 
