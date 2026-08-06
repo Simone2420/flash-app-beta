@@ -46,6 +46,7 @@ class DeckResponse(BaseModel):
 
 class CardCreate(BaseModel):
     id: str
+    deck_id: str
     card_type: str # 'cloze' | 'standard'
     front_text: str
     cloze_text: Optional[str] = None
@@ -86,6 +87,32 @@ class CardResponse(BaseModel):
     class Config:
         from_attributes = True
 
+class ReviewLogCreate(BaseModel):
+    id: str
+    card_id: str
+    rating: int
+    state: int
+    reviewed_at: str # ISO Date string
+    elapsed_days: int
+    scheduled_days: int
+
+class ReviewLogResponse(BaseModel):
+    id: str
+    card_id: str
+    rating: int
+    state: int
+    reviewed_at: str
+    elapsed_days: int
+    scheduled_days: int
+
+    class Config:
+        from_attributes = True
+
+class SyncPayload(BaseModel):
+    decks: List[DeckCreate]
+    cards: List[CardCreate]
+    review_logs: List[ReviewLogCreate]
+
 class CardGenRequest(BaseModel):
     topic: str
     count: int = 5
@@ -100,7 +127,6 @@ def read_root():
 @app.get("/api/decks", response_model=List[DeckResponse])
 def get_decks(db: Session = Depends(get_db)):
     decks = db.query(models.Deck).all()
-    # Serialize created_at to string
     res = []
     for d in decks:
         res.append({
@@ -113,7 +139,6 @@ def get_decks(db: Session = Depends(get_db)):
 
 @app.post("/api/decks", response_model=DeckResponse)
 def create_deck(deck: DeckCreate, db: Session = Depends(get_db)):
-    # Check if deck already exists
     db_deck = db.query(models.Deck).filter(models.Deck.id == deck.id).first()
     if db_deck:
         raise HTTPException(status_code=400, detail="Deck already exists")
@@ -147,10 +172,9 @@ def save_deck_cards(deck_id: str, cards: List[CardCreate], db: Session = Depends
         
     db_cards = []
     for c in cards:
-        # Check if card already exists
         existing = db.query(models.Card).filter(models.Card.id == c.id).first()
         if existing:
-            # Update fields
+            existing.deck_id = deck_id
             existing.card_type = c.card_type
             existing.front_text = c.front_text
             existing.cloze_text = c.cloze_text
@@ -168,7 +192,6 @@ def save_deck_cards(deck_id: str, cards: List[CardCreate], db: Session = Depends
             existing.last_review = c.last_review
             db_cards.append(existing)
         else:
-            # Create new card
             new_card = models.Card(
                 id=c.id,
                 deck_id=deck_id,
@@ -193,6 +216,90 @@ def save_deck_cards(deck_id: str, cards: List[CardCreate], db: Session = Depends
             
     db.commit()
     return db_cards
+
+@app.post("/api/sync")
+def sync_local_data(payload: SyncPayload, db: Session = Depends(get_db)):
+    # 1. Sync Decks
+    for d in payload.decks:
+        db_deck = db.query(models.Deck).filter(models.Deck.id == d.id).first()
+        if not db_deck:
+            new_deck = models.Deck(id=d.id, title=d.title, description=d.description)
+            db.add(new_deck)
+        else:
+            db_deck.title = d.title
+            db_deck.description = d.description
+
+    db.commit()
+
+    # 2. Sync Cards (Last-write-wins based on last_review timestamp)
+    for c in payload.cards:
+        db_card = db.query(models.Card).filter(models.Card.id == c.id).first()
+        if not db_card:
+            new_card = models.Card(
+                id=c.id,
+                deck_id=c.deck_id,
+                card_type=c.card_type,
+                front_text=c.front_text,
+                cloze_text=c.cloze_text,
+                back_text=c.back_text,
+                image_url=c.image_url,
+                emoji=c.emoji,
+                difficulty=c.difficulty,
+                stability=c.stability,
+                elapsed_days=c.elapsed_days,
+                scheduled_days=c.scheduled_days,
+                learning_steps=c.learning_steps,
+                reps=c.reps,
+                lapses=c.lapses,
+                state=c.state,
+                last_review=c.last_review
+            )
+            db.add(new_card)
+        else:
+            # Conflict resolution: update only if client card has a newer review
+            should_update = False
+            if not db_card.last_review:
+                should_update = True
+            elif c.last_review and c.last_review > db_card.last_review:
+                should_update = True
+
+            if should_update:
+                db_card.deck_id = c.deck_id
+                db_card.card_type = c.card_type
+                db_card.front_text = c.front_text
+                db_card.cloze_text = c.cloze_text
+                db_card.back_text = c.back_text
+                db_card.image_url = c.image_url
+                db_card.emoji = c.emoji
+                db_card.difficulty = c.difficulty
+                db_card.stability = c.stability
+                db_card.elapsed_days = c.elapsed_days
+                db_card.scheduled_days = c.scheduled_days
+                db_card.learning_steps = c.learning_steps
+                db_card.reps = c.reps
+                db_card.lapses = c.lapses
+                db_card.state = c.state
+                db_card.last_review = c.last_review
+
+    db.commit()
+
+    # 3. Sync Review Logs
+    for r in payload.review_logs:
+        db_log = db.query(models.ReviewLog).filter(models.ReviewLog.id == r.id).first()
+        if not db_log:
+            new_log = models.ReviewLog(
+                id=r.id,
+                card_id=r.card_id,
+                rating=r.rating,
+                state=r.state,
+                reviewed_at=r.reviewed_at,
+                elapsed_days=r.elapsed_days,
+                scheduled_days=r.scheduled_days
+            )
+            db.add(new_log)
+            
+    db.commit()
+    return {"status": "success", "message": "Synchronization completed successfully"}
 
 @app.post("/api/cards/generate")
 def generate_cards(data: CardGenRequest):
