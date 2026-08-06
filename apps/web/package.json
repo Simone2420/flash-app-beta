@@ -8,10 +8,11 @@
     "start": "next start"
   },
   "dependencies": {
+    "@flash-app/core": "*",
+    "dexie": "^4.4.4",
     "next": "^14.2.0",
     "react": "^18.3.0",
-    "react-dom": "^18.3.0",
-    "@flash-app/core": "*"
+    "react-dom": "^18.3.0"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
