@@ -5,9 +5,12 @@
   "types": "./dist/index.d.ts",
   "scripts": {
     "build": "tsc",
+    "test": "tsc && node dist/test.js",
     "watch": "tsc -w"
   },
-  "dependencies": {},
+  "dependencies": {
+    "ts-fsrs": "^5.4.1"
+  },
   "devDependencies": {
     "typescript": "^5.0.0"
   }
