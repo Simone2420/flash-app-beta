@@ -17,7 +17,7 @@ import {
 export default function Home() {
   // Views: 'dashboard' | 'study' | 'generate'
   const [view, setView] = useState<'dashboard' | 'study' | 'generate'>('dashboard');
-  
+
   // Data States
   const [decks, setDecks] = useState<LocalDeck[]>([]);
   const [selectedDeck, setSelectedDeck] = useState<LocalDeck | null>(null);
@@ -39,14 +39,14 @@ export default function Home() {
   // AI Generation States
   const [genTopic, setGenTopic] = useState<string>('');
   const [genCount, setGenCount] = useState<number>(5);
-  const [genModel, setGenModel] = useState<string>('qwen2.5:7b');
+  const [genModel, setGenModel] = useState<string>('gemma4:latest');
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [generatedCards, setGeneratedCards] = useState<any[]>([]);
 
   // Load Decks on Start
   const loadDecks = useCallback(async () => {
     const localDecks = await db.decks.toArray();
-    
+
     // Calculate counts for each deck
     const enrichedDecks = await Promise.all(localDecks.map(async (deck) => {
       const cards = await db.cards.where('deck_id').equals(deck.id).toArray();
@@ -109,7 +109,7 @@ export default function Home() {
   const startStudy = async (deck: LocalDeck) => {
     setSelectedDeck(deck);
     const allCards = await db.cards.where('deck_id').equals(deck.id).toArray();
-    
+
     // Filter due cards
     const now = new Date().getTime();
     const filteredDue = allCards.filter(c => {
@@ -122,7 +122,7 @@ export default function Home() {
     setCurrentCardIndex(0);
     setShowAnswer(false);
     setView('study');
-    
+
     if (filteredDue.length > 0) {
       prepareCard(filteredDue[0]);
     }
@@ -146,10 +146,10 @@ export default function Home() {
   const handleRating = async (rating: Rating) => {
     if (dueCards.length === 0) return;
     const currentCard = dueCards[currentCardIndex];
-    
+
     // Use core module to compute FSRS 4.5 changes
     const scheduled = scheduleCard(currentCard, rating, new Date());
-    
+
     const updatedCard: LocalCard = {
       ...scheduled.card,
       synced: 0 // set to unsynced
@@ -183,7 +183,7 @@ export default function Home() {
     if (!genTopic.trim()) return;
     setIsGenerating(true);
     setGeneratedCards([]);
-    
+
     try {
       const res = await fetch('http://localhost:8000/api/cards/generate', {
         method: 'POST',
@@ -196,7 +196,12 @@ export default function Home() {
       });
 
       if (!res.ok) {
-        throw new Error('El backend devolvió un error de generación');
+        if (res.status === 504) {
+          alert('El backend devolvió un error de timeout');
+        }
+        else{
+          throw new Error('El backend devolvió un error de generación');
+        }
       }
 
       const data = await res.json();
@@ -263,7 +268,7 @@ export default function Home() {
 
   return (
     <div style={{ maxWidth: '1000px', margin: '0 auto', padding: '32px 16px' }}>
-      
+
       {/* Header bar */}
       <header style={{
         display: 'flex',
@@ -404,7 +409,7 @@ export default function Home() {
                 {dueCards[currentCardIndex].emoji && (
                   <span style={{ fontSize: '3rem', marginBottom: '8px' }}>{dueCards[currentCardIndex].emoji}</span>
                 )}
-                
+
                 {dueCards[currentCardIndex].image_url && (
                   <img
                     src={dueCards[currentCardIndex].image_url}
@@ -530,7 +535,7 @@ export default function Home() {
                   <input
                     type="number"
                     min="1"
-                    max="10"
+                    max="100"
                     value={genCount}
                     onChange={(e) => setGenCount(parseInt(e.target.value) || 5)}
                     style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid var(--card-border)', borderRadius: '8px', padding: '10px', color: '#fff', fontSize: '0.95rem' }}

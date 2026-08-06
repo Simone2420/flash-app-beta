@@ -38,7 +38,7 @@ Para ejecutar IA en local de manera fluida, la elección del modelo depende del 
 
 profundas. Llama 3.2 1b < 1.5 GB Pruebas Capacidad de ultrarrápidas u razonamiento Opción On-Device limitada, usar solo (Móvil). para plantillas simples. 
 
-**Veredicto Técnico:** Para el backend en FastAPI se recomienda qwen2.5:7b (o en su versión 3b si hay limitaciones de VRAM) debido a su alineación nativa con formatos estandarizados como JSON mode. 
+**Veredicto Técnico:** Para el backend en FastAPI se recomienda gemma4:latest (o en su versión 3b si hay limitaciones de VRAM) debido a su alineación nativa con formatos estandarizados como JSON mode. 
 
 ## **3. Arquitectura y Modelo de Datos** 
 
@@ -78,7 +78,7 @@ from fastapi import FastAPI, HTTPException from pydantic import BaseModel import
 
 app = FastAPI() 
 
-OLLAMA_URL = "http://localhost:11434/api/generate" MODEL_NAME = "qwen2.5:7b" 
+OLLAMA_URL = "http://localhost:11434/api/generate" MODEL_NAME = "gemma4:latest" 
 
 class CardGenRequest(BaseModel): topic: str count: int = 5 
 

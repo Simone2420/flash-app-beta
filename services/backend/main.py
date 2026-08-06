@@ -26,8 +26,8 @@ app.add_middleware(
 
 # Ollama local configuration
 OLLAMA_URL = "http://localhost:11434/api/generate"
-MODEL_NAME = "qwen2.5:7b"
-
+MODEL_NAME = "gemma4:latest"
+TIME_OUT = 600
 # --- PYDANTIC SCHEMAS ---
 
 class DeckCreate(BaseModel):
@@ -329,6 +329,7 @@ Responde EXCLUSIVAMENTE en formato JSON con la siguiente estructura de ejemplo (
 """
     model = data.model or MODEL_NAME
     try:
+        print("Aca se inicia la peticion a Ollama...........................")
         response = requests.post(
             OLLAMA_URL,
             json={
@@ -337,11 +338,11 @@ Responde EXCLUSIVAMENTE en formato JSON con la siguiente estructura de ejemplo (
                 "format": "json",
                 "stream": False
             },
-            timeout=60.0
+            timeout=TIME_OUT
         )
         
-        if response.status_code != 200:
-            raise HTTPException(status_code=500, detail=f"Ollama returned error status: {response.status_code}")
+        if status_code != 200:
+            raise HTTPException(status_code=status_code, detail=f"Ollama returned error status: {status_code}")
             
         res_json = response.json()
         response_text = res_json.get("response", "")
@@ -372,6 +373,11 @@ Responde EXCLUSIVAMENTE en formato JSON con la siguiente estructura de ejemplo (
         raise HTTPException(
             status_code=503,
             detail="Could not connect to Ollama. Make sure Ollama is running locally (e.g. `ollama serve`) and the model is downloaded."
+        )
+    except requests.exceptions.Timeout:
+        raise HTTPException(
+            status_code=504,
+            detail="Request timed out"
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
