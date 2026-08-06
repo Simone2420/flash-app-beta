@@ -1,13 +1,21 @@
-from fastapi import FastAPI
+import json
+import urllib.parse
+from typing import List, Optional
+import requests
+from fastapi import FastAPI, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
-from database import engine, Base
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from database import engine, Base, get_db
+import models
 
 # Initialize SQLite tables
 Base.metadata.create_all(bind=engine)
 
 app = FastAPI(title="Local Flashcards API")
 
-# Configure CORS so frontend clients can access the backend
+# Configure CORS
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -16,6 +24,247 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Ollama local configuration
+OLLAMA_URL = "http://localhost:11434/api/generate"
+MODEL_NAME = "qwen2.5:7b"
+
+# --- PYDANTIC SCHEMAS ---
+
+class DeckCreate(BaseModel):
+    id: str
+    title: str
+    description: Optional[str] = None
+
+class DeckResponse(BaseModel):
+    id: str
+    title: str
+    description: Optional[str] = None
+    created_at: str
+
+    class Config:
+        from_attributes = True
+
+class CardCreate(BaseModel):
+    id: str
+    card_type: str # 'cloze' | 'standard'
+    front_text: str
+    cloze_text: Optional[str] = None
+    back_text: Optional[str] = None
+    image_url: Optional[str] = None
+    emoji: Optional[str] = None
+    
+    # FSRS parameters
+    difficulty: float = 0.0
+    stability: float = 0.0
+    elapsed_days: int = 0
+    scheduled_days: int = 0
+    learning_steps: int = 0
+    reps: int = 0
+    lapses: int = 0
+    state: int = 0
+    last_review: Optional[str] = None
+
+class CardResponse(BaseModel):
+    id: str
+    deck_id: str
+    card_type: str
+    front_text: str
+    cloze_text: Optional[str] = None
+    back_text: Optional[str] = None
+    image_url: Optional[str] = None
+    emoji: Optional[str] = None
+    difficulty: float
+    stability: float
+    elapsed_days: int
+    scheduled_days: int
+    learning_steps: int
+    reps: int
+    lapses: int
+    state: int
+    last_review: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+class CardGenRequest(BaseModel):
+    topic: str
+    count: int = 5
+    model: Optional[str] = None
+
+# --- REST ENDPOINTS ---
+
 @app.get("/")
 def read_root():
     return {"status": "ok", "message": "Local Flashcards API is running"}
+
+@app.get("/api/decks", response_model=List[DeckResponse])
+def get_decks(db: Session = Depends(get_db)):
+    decks = db.query(models.Deck).all()
+    # Serialize created_at to string
+    res = []
+    for d in decks:
+        res.append({
+            "id": d.id,
+            "title": d.title,
+            "description": d.description,
+            "created_at": d.created_at.isoformat()
+        })
+    return res
+
+@app.post("/api/decks", response_model=DeckResponse)
+def create_deck(deck: DeckCreate, db: Session = Depends(get_db)):
+    # Check if deck already exists
+    db_deck = db.query(models.Deck).filter(models.Deck.id == deck.id).first()
+    if db_deck:
+        raise HTTPException(status_code=400, detail="Deck already exists")
+    new_deck = models.Deck(
+        id=deck.id,
+        title=deck.title,
+        description=deck.description
+    )
+    db.add(new_deck)
+    db.commit()
+    db.refresh(new_deck)
+    return {
+        "id": new_deck.id,
+        "title": new_deck.title,
+        "description": new_deck.description,
+        "created_at": new_deck.created_at.isoformat()
+    }
+
+@app.get("/api/decks/{deck_id}/cards", response_model=List[CardResponse])
+def get_deck_cards(deck_id: str, db: Session = Depends(get_db)):
+    deck = db.query(models.Deck).filter(models.Deck.id == deck_id).first()
+    if not deck:
+        raise HTTPException(status_code=404, detail="Deck not found")
+    return deck.cards
+
+@app.post("/api/decks/{deck_id}/cards", response_model=List[CardResponse])
+def save_deck_cards(deck_id: str, cards: List[CardCreate], db: Session = Depends(get_db)):
+    deck = db.query(models.Deck).filter(models.Deck.id == deck_id).first()
+    if not deck:
+        raise HTTPException(status_code=404, detail="Deck not found")
+        
+    db_cards = []
+    for c in cards:
+        # Check if card already exists
+        existing = db.query(models.Card).filter(models.Card.id == c.id).first()
+        if existing:
+            # Update fields
+            existing.card_type = c.card_type
+            existing.front_text = c.front_text
+            existing.cloze_text = c.cloze_text
+            existing.back_text = c.back_text
+            existing.image_url = c.image_url
+            existing.emoji = c.emoji
+            existing.difficulty = c.difficulty
+            existing.stability = c.stability
+            existing.elapsed_days = c.elapsed_days
+            existing.scheduled_days = c.scheduled_days
+            existing.learning_steps = c.learning_steps
+            existing.reps = c.reps
+            existing.lapses = c.lapses
+            existing.state = c.state
+            existing.last_review = c.last_review
+            db_cards.append(existing)
+        else:
+            # Create new card
+            new_card = models.Card(
+                id=c.id,
+                deck_id=deck_id,
+                card_type=c.card_type,
+                front_text=c.front_text,
+                cloze_text=c.cloze_text,
+                back_text=c.back_text,
+                image_url=c.image_url,
+                emoji=c.emoji,
+                difficulty=c.difficulty,
+                stability=c.stability,
+                elapsed_days=c.elapsed_days,
+                scheduled_days=c.scheduled_days,
+                learning_steps=c.learning_steps,
+                reps=c.reps,
+                lapses=c.lapses,
+                state=c.state,
+                last_review=c.last_review
+            )
+            db.add(new_card)
+            db_cards.append(new_card)
+            
+    db.commit()
+    return db_cards
+
+@app.post("/api/cards/generate")
+def generate_cards(data: CardGenRequest):
+    # Prompt requesting JSON format
+    prompt = f"""Eres un tutor educativo. Genera {data.count} tarjetas didácticas sobre el tema: '{data.topic}'.
+Genera una mezcla de tarjetas tipo 'cloze' (para completar huecos usando la sintaxis {{{{c1::respuesta}}}}) y tipo 'standard' (pregunta/respuesta).
+Responde EXCLUSIVAMENTE en formato JSON con la siguiente estructura de ejemplo (no agregues texto explicativo fuera del JSON):
+{{
+  "cards": [
+    {{
+      "card_type": "cloze",
+      "cloze_text": "El concepto de {{{{c1::FSRS}}}} es...",
+      "front_text": "El concepto de ______ es...",
+      "back_text": "Explicación breve del concepto.",
+      "emoji": "🧠",
+      "image_keyword": "brain"
+    }},
+    {{
+      "card_type": "standard",
+      "front_text": "¿Cuál es la capital de Francia?",
+      "back_text": "La capital de Francia es París.",
+      "emoji": "🗼",
+      "image_keyword": "paris"
+    }}
+  ]
+}}
+"""
+    model = data.model or MODEL_NAME
+    try:
+        response = requests.post(
+            OLLAMA_URL,
+            json={
+                "model": model,
+                "prompt": prompt,
+                "format": "json",
+                "stream": False
+            },
+            timeout=60.0
+        )
+        
+        if response.status_code != 200:
+            raise HTTPException(status_code=500, detail=f"Ollama returned error status: {response.status_code}")
+            
+        res_json = response.json()
+        response_text = res_json.get("response", "")
+        
+        # Parse the JSON string
+        try:
+            parsed_data = json.loads(response_text)
+        except Exception as parse_err:
+            raise HTTPException(status_code=500, detail=f"Failed to parse JSON from Ollama: {response_text}. Error: {str(parse_err)}")
+            
+        cards = parsed_data.get("cards", [])
+        
+        # Enrich cards with LoremFlickr images based on image_keyword
+        for card in cards:
+            keyword = card.get("image_keyword")
+            if keyword:
+                card["image_url"] = f"https://loremflickr.com/600/400/{urllib.parse.quote(keyword)}"
+            else:
+                card["image_url"] = None
+                
+            # Remove temp field
+            if "image_keyword" in card:
+                del card["image_keyword"]
+                
+        return {"cards": cards}
+        
+    except requests.exceptions.ConnectionError:
+        raise HTTPException(
+            status_code=503,
+            detail="Could not connect to Ollama. Make sure Ollama is running locally (e.g. `ollama serve`) and the model is downloaded."
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
